@@ -312,7 +312,7 @@ void num(String& s,const char* k,uint32_t v){s+=",\"";s+=k;s+="\":";s+=v;}
 void appendHex(String& s,const uint8_t* p,size_t n);
 void status(){
   if(stage==ACTIVE){++httpRequests;++httpStatusRequests;}
-  String s;s.reserve(4200);s="{\"firmware\":\"mistral-controller-0.31.5\",\"stage\":\"";s+=stageName();s+="\",\"reason\":\"";s+=reason;s+="\",\"fault\":";s+=fault?"true":"false";num(s,"pr_number",PR_NUMBER);
+  String s;s.reserve(4200);s="{\"firmware\":\"mistral-controller-0.31.8\",\"stage\":\"";s+=stageName();s+="\",\"reason\":\"";s+=reason;s+="\",\"fault\":";s+=fault?"true":"false";num(s,"pr_number",PR_NUMBER);
   s+=",\"control_kind\":\"";s+=controlKindName();s+="\",\"control_state\":\"";s+=controlStateName();s+='"';
   s+=",\"active_request_id\":\"";s+=activeRequestId;s+="\",\"last_request_id\":\"";s+=lastRequestId;s+="\",\"last_result\":\"";s+=lastResult;s+='"';
   s+=",\"target_gear\":";if(controlKind==CONTROL_GEAR)s+=unsigned(targetGear);else s+="null";
@@ -510,7 +510,7 @@ void buildStatePayload(){
   uint8_t step=controlKind==CONTROL_GEAR?gearKeyTxCount:controlKind==CONTROL_FAN?uint8_t(fanPhase+1):0;
   uint8_t totalSteps=controlKind==CONTROL_GEAR?gearStepsTotal:controlKind==CONTROL_FAN?8:0;
   snprintf(statePayload,sizeof(statePayload),
-    "{\"firmware\":\"mistral-controller-0.31.5\",\"pr_number\":%u,\"uptime_ms\":%lu,\"central_connected\":%s,\"mqtt_connected\":%s,\"gear\":%s,\"fan_supply\":%s,\"control_kind\":\"%s\",\"control_state\":\"%s\",\"request_id\":\"%s\",\"target_gear\":%s,\"target_fan\":%s,\"step\":%u,\"steps_total\":%u,\"keys_sent\":%u,\"confirmations\":%u,\"last_request_id\":\"%s\",\"last_result\":\"%s\",\"fault\":%s,\"free_heap\":%lu}",
+    "{\"firmware\":\"mistral-controller-0.31.8\",\"pr_number\":%u,\"uptime_ms\":%lu,\"central_connected\":%s,\"mqtt_connected\":%s,\"gear\":%s,\"fan_supply\":%s,\"control_kind\":\"%s\",\"control_state\":\"%s\",\"request_id\":\"%s\",\"target_gear\":%s,\"target_fan\":%s,\"step\":%u,\"steps_total\":%u,\"keys_sent\":%u,\"confirmations\":%u,\"last_request_id\":\"%s\",\"last_result\":\"%s\",\"fault\":%s,\"free_heap\":%lu}",
     unsigned(PR_NUMBER),(unsigned long)now,centralFresh()?"true":"false",mqttUp?"true":"false",gearText,fanText,controlKindName(),controlStateName(),id,
     target>0?(target==1?"1":target==2?"2":target==3?"3":"4"):"null",fanTargetText,unsigned(step),unsigned(totalSteps),unsigned(controlKeyTxCount),unsigned(controlKind==CONTROL_GEAR?gearAcks:controlAcks),
     lastRequestId,lastResult,fault?"true":"false",(unsigned long)ESP.getFreeHeap());
@@ -525,22 +525,22 @@ bool buildDiscoveryPayload(uint8_t index){
   switch(index){
     case 0:
       n=snprintf(discoveryPayload,sizeof(discoveryPayload),
-        R"json({"name":"%s Gear","unique_id":"%s_gear","state_topic":"%s","value_template":"{{ value_json.gear }}","availability_topic":"%s","payload_available":"online","payload_not_available":"offline","qos":1,"icon":"mdi:fan","device":{"identifiers":["%s_controller"],"name":"%s","model":"ESP8266 controller","sw_version":"0.31.5"}})json",
+        R"json({"name":"%s Gear","unique_id":"%s_gear","state_topic":"%s","value_template":"{{ value_json.gear }}","availability_topic":"%s","payload_available":"online","payload_not_available":"offline","qos":1,"icon":"mdi:fan","device":{"identifiers":["%s_controller"],"name":"%s","model":"ESP8266 controller","sw_version":"0.31.8"}})json",
         prName,prSlug,stateTopic,availabilityTopic,prSlug,prName);
       break;
     case 1:
       n=snprintf(discoveryPayload,sizeof(discoveryPayload),
-        R"json({"name":"%s Central connection","unique_id":"%s_central_connected","state_topic":"%s","value_template":"{{ 'ON' if value_json.central_connected else 'OFF' }}","payload_on":"ON","payload_off":"OFF","device_class":"connectivity","availability_topic":"%s","payload_available":"online","payload_not_available":"offline","qos":1,"device":{"identifiers":["%s_controller"],"name":"%s","model":"ESP8266 controller","sw_version":"0.31.5"}})json",
+        R"json({"name":"%s Central connection","unique_id":"%s_central_connected","state_topic":"%s","value_template":"{{ 'ON' if value_json.central_connected else 'OFF' }}","payload_on":"ON","payload_off":"OFF","device_class":"connectivity","availability_topic":"%s","payload_available":"online","payload_not_available":"offline","qos":1,"device":{"identifiers":["%s_controller"],"name":"%s","model":"ESP8266 controller","sw_version":"0.31.8"}})json",
         prName,prSlug,stateTopic,availabilityTopic,prSlug,prName);
       break;
     case 2:
       n=snprintf(discoveryPayload,sizeof(discoveryPayload),
-        R"json({"name":"%s Target gear","unique_id":"%s_gear_target","command_topic":"%s","command_template":"{\"request_id\":\"ha-{{ now().strftime('%%Y%%m%%d%%H%%M%%S%%f') }}\",\"gear\":{{ value }}}","state_topic":"%s","value_template":"{{ value_json.gear }}","options":["1","2","3","4"],"availability_topic":"%s","payload_available":"online","payload_not_available":"offline","qos":1,"retain":false,"optimistic":false,"device":{"identifiers":["%s_controller"],"name":"%s","model":"ESP8266 controller","sw_version":"0.31.5"}})json",
+        R"json({"name":"%s Target gear","unique_id":"%s_gear_target","command_topic":"%s","command_template":"{\"request_id\":\"ha-{{ now().strftime('%%Y%%m%%d%%H%%M%%S%%f') }}\",\"gear\":{{ value }}}","state_topic":"%s","value_template":"{{ value_json.gear }}","options":["1","2","3","4"],"availability_topic":"%s","payload_available":"online","payload_not_available":"offline","qos":1,"retain":false,"optimistic":false,"device":{"identifiers":["%s_controller"],"name":"%s","model":"ESP8266 controller","sw_version":"0.31.8"}})json",
         prName,prSlug,commandTopic,stateTopic,availabilityTopic,prSlug,prName);
       break;
     default:
       n=snprintf(discoveryPayload,sizeof(discoveryPayload),
-        R"json({"name":"%s Fan supply","unique_id":"%s_fan","command_topic":"%s","command_template":"{\"request_id\":\"ha-{{ now().strftime('%%Y%%m%%d%%H%%M%%S%%f') }}\",\"fan\":\"{{ value }}\"}","payload_on":"ON","payload_off":"OFF","state_topic":"%s","value_template":"{{ value_json.fan_supply }}","availability_topic":"%s","payload_available":"online","payload_not_available":"offline","qos":1,"retain":false,"optimistic":false,"icon":"mdi:fan","device":{"identifiers":["%s_controller"],"name":"%s","model":"ESP8266 controller","sw_version":"0.31.5"}})json",
+        R"json({"name":"%s Fan supply","unique_id":"%s_fan","command_topic":"%s","command_template":"{\"request_id\":\"ha-{{ now().strftime('%%Y%%m%%d%%H%%M%%S%%f') }}\",\"fan\":\"{{ value }}\"}","payload_on":"ON","payload_off":"OFF","state_topic":"%s","value_template":"{{ value_json.fan_supply }}","availability_topic":"%s","payload_available":"online","payload_not_available":"offline","qos":1,"retain":false,"optimistic":false,"icon":"mdi:fan","device":{"identifiers":["%s_controller"],"name":"%s","model":"ESP8266 controller","sw_version":"0.31.8"}})json",
         prName,prSlug,commandTopic,stateTopic,availabilityTopic,prSlug,prName);
       break;
   }
@@ -617,7 +617,7 @@ void setup(){
     String html;html.reserve(480);
     html="<!doctype html><meta charset=utf-8><h2>Mistral PR";
     html+=unsigned(PR_NUMBER);
-    html+=" MQTT controller 0.31.5</h2><p>Continuous bus session; gear and fan commands require fresh confirmed state.</p><p><a href='/status'>Status</a> | <a href='/raw'>Latest raw report</a> | <a href='/raw?transition=1'>Last main-view transition</a> | <a href='/trace'>Trace</a>";
+    html+=" MQTT controller 0.31.8</h2><p>Continuous bus session; gear and fan commands require fresh confirmed state.</p><p><a href='/status'>Status</a> | <a href='/raw'>Latest raw report</a> | <a href='/raw?transition=1'>Last main-view transition</a> | <a href='/trace'>Trace</a>";
     if(strlen(OTA_PASSWORD)>=16)html+=" | <a href='/update'>Wi-Fi firmware update</a>";
     html+="</p>";web.send(200,"text/html",html);
   });
