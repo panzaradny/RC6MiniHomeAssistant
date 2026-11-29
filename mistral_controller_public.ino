@@ -12,6 +12,7 @@ constexpr uint8_t DE=5;
 constexpr uint16_t CAP=256;
 constexpr uint8_t RAW_BYTES=64,IDLE_CAP=16,ACTIVE_CAP=32,FIRST_CAP=8;
 constexpr uint8_t DISCOVERY_COUNT=4;
+constexpr uint32_t SHARED_STATE_FRESH_MS=1000;
 ESP8266WebServer web(80);
 ESP8266HTTPUpdateServer httpUpdater;
 enum Stage:uint8_t {IDLE,ACTIVE,DONE};
@@ -43,16 +44,17 @@ int emptySpace=0;
 bool fault=false,ready=false,seen=false,httpSlot=false,haveReport=false;
 uint32_t lastByteAt=0,parserAt=0,frameAt=0,armedAt=0,firstMain=0,elapsed=0,slotAt=0,lastHttpMs=0;
 uint32_t frames=0,reports=0,mains=0,others=0,sent=0,sentMain=0,losses=0;
-uint32_t decodedReports01=0,decodedReports02=0,decodedOtherReports=0;
+uint32_t decodedReports01=0,decodedReports02=0,decodedReports03=0,decodedReports04=0,decodedOtherReports=0;
 uint8_t lastOtherBody[256]={};
 uint16_t lastOtherBodyLen=0;
 uint32_t lastOtherReportMs=0;
 uint8_t currentGear=0,observedGear=0,gearExpected=0,gearAcks=0,gearTailReplies=0,gearKeyTxCount=0,gearReplyCount=0;
+uint8_t sharedGear=0;
 uint8_t controlAcks=0,controlTailReplies=0,controlKeyTxCount=0,fanPhase=0,fanSupplyCandidate=255,fanTarget=255;
 uint8_t mainSupplyCandidate=255,mainSupplyCount=0;
 int8_t fanSupplyState=-1,fanSupplyOrigin=-1;
 uint16_t repliesSinceMain=0;
-uint32_t fanSupplyObservedAt=0,lastGearAt=0;
+uint32_t fanSupplyObservedAt=0,lastGearAt=0,sharedGearAt=0,mainSupplyCandidateAt=0;
 uint32_t controlStartedAt=0,controlPhaseAt=0,controlNextAt=0,controlSentAt=0;
 const uint8_t fanKeys[]={0x0A,0x06,0x06,0x06,0x01,0x07,0x06,0x09};
 const uint8_t view0[]={0x07,0x00,0x00,0x11,0x00,0x0F,0x00,0x00,0x04,0x41,0x40,0x06,0x00,0xD0,0x73,0x00,0x01,0x3A};
@@ -125,7 +127,32 @@ void stop(const char* why){
   freezeRx(why);digitalWrite(DE,LOW);elapsed=millis()-armedAt;reason=why;stage=DONE;httpSlot=false;event(12);
 }
 bool knownB5(uint8_t b){return b==0x01||b==0x02||b==0x08||b==0x10||b==0x20;}
-uint8_t getGear(){if(body[4]!=0x80||!knownB5(body[5]))return 0;switch(body[3]){case 1:return 1;case 3:return 2;case 5:return 3;case 7:return 4;default:return 0;}}
+uint8_t getGear(){
+  bool statusVariant=body[5]==0x40&&decodedLen==22&&body[6]==0x22;
+  if(body[4]!=0x80||(!knownB5(body[5])&&!statusVariant))return 0;
+  switch(body[3]){case 1:return 1;case 3:return 2;case 5:return 3;case 7:return 4;default:return 0;}
+}
+void observeSharedState(){
+  uint8_t gear=getGear();if(!gear)return;
+  uint32_t now=millis();
+  bool gearWasFresh=sharedGear&&sharedGearAt&&uint32_t(now-sharedGearAt)<=SHARED_STATE_FRESH_MS;
+  if(sharedGear!=gear||!gearWasFresh)markStateDirty();
+  sharedGear=gear;sharedGearAt=now;
+  if(controlKind!=CONTROL_NONE){mainSupplyCandidate=255;mainSupplyCount=0;return;}
+  if(decodedLen!=22||body[6]!=0x22)return;
+  uint8_t observed=(body[12]&0x04)?1:0;
+  if(mainSupplyCandidate==observed&&mainSupplyCount&&uint32_t(now-mainSupplyCandidateAt)<=SHARED_STATE_FRESH_MS){
+    if(mainSupplyCount<2)++mainSupplyCount;
+  }else{
+    mainSupplyCandidate=observed;mainSupplyCount=1;
+  }
+  mainSupplyCandidateAt=now;
+  if(mainSupplyCount>=2){
+    bool fanWasFresh=fanSupplyState>=0&&fanSupplyObservedAt&&uint32_t(now-fanSupplyObservedAt)<=SHARED_STATE_FRESH_MS;
+    if(fanSupplyState!=int8_t(observed)||!fanWasFresh)markStateDirty();
+    fanSupplyState=int8_t(observed);fanSupplyOrigin=fanSupplyState;fanSupplyObservedAt=now;
+  }
+}
 bool viewMatches(const uint8_t* expected){return decodedLen==23&&memcmp(body+3,expected,18)==0;}
 int8_t fanObservation(uint8_t gear){
   switch(fanPhase){
@@ -175,18 +202,6 @@ void report(uint32_t last,uint32_t span){
   if(haveReport){uint32_t gap=r.ms-lastReportMs;if(gap>maxReportGap)maxReportGap=gap;}lastReportMs=r.ms;haveReport=true;
   bool fanNavigationActive=controlKind==CONTROL_FAN&&controlState!=CONTROL_IDLE;
   bool transition=false;uint8_t transitionCode=8;
-  if(controlKind==CONTROL_NONE&&r.gear&&decodedLen==22&&body[6]==0x22){
-    uint8_t observed=(body[12]&0x04)?1:0;
-    if(mainSupplyCandidate==observed){if(mainSupplyCount<2)++mainSupplyCount;}
-    else{mainSupplyCandidate=observed;mainSupplyCount=1;}
-    if(mainSupplyCount>=2){
-      if(fanSupplyState!=int8_t(observed))markStateDirty();
-      fanSupplyState=int8_t(observed);fanSupplyOrigin=fanSupplyState;
-      fanSupplyObservedAt=millis();
-    }
-  }else if(controlKind==CONTROL_NONE){
-    mainSupplyCandidate=255;mainSupplyCount=0;
-  }
   if(r.gear){
     currentGear=r.gear;lastGearAt=millis();
     if(observedGear!=r.gear){observedGear=r.gear;gearReplyCount=0;markStateDirty();}
@@ -270,13 +285,21 @@ void process(uint8_t b){
   if(used>=sizeof(wire)){++overflows;if(stage==ACTIVE){++overflowTest;event(11);}resetParser();mask|=2;if(b==255){header=1;parserAt=now;}return;}
   wire[used++]=b;if(b!=0x16)return;size_t n=decode();if(!n)return;
   uint32_t span=now-frameAt;size_t wn=used;resetParser();++frames;
-  if(n>=8&&body[0]==1&&body[1]==0xfe&&body[2]==0x44)++decodedReports01;
-  else if(n>=8&&body[0]==2&&body[1]==0xfe&&body[2]==0x44)++decodedReports02;
+  bool manipulatorReport=n>=8&&body[0]>=1&&body[0]<=4&&body[1]==0xfe&&body[2]==0x44;
+  if(manipulatorReport){
+    switch(body[0]){
+      case 1:++decodedReports01;break;
+      case 2:++decodedReports02;break;
+      case 3:++decodedReports03;break;
+      case 4:++decodedReports04;break;
+    }
+    if(stage==ACTIVE){decodedLen=n;observeSharedState();}
+  }
   else{
     ++decodedOtherReports;lastOtherBodyLen=n>sizeof(lastOtherBody)?sizeof(lastOtherBody):n;
     memcpy(lastOtherBody,body,lastOtherBodyLen);lastOtherReportMs=millis();
   }
-  if(n>=8&&body[0]==PR_NUMBER&&body[1]==0xfe&&body[2]==0x44){
+  if(manipulatorReport&&body[0]==PR_NUMBER){
     Stage phase=stage;uint8_t capturedMask=mask;uint32_t uptime=millis(),at=phase==ACTIVE?uptime-armedAt:0;
     bool wasReady=ready;decodedLen=n;report(now,span);if(phase!=DONE)captureRaw(phase,wn,n,uptime,at,capturedMask,wasReady!=ready);
   }
@@ -297,10 +320,10 @@ void status(){
   num(s,"expected_gear",gearExpected);num(s,"gear_key_tx_count",gearKeyTxCount);num(s,"gear_confirmation_reports",gearAcks);num(s,"gear_neutral_tail_replies",gearTailReplies);num(s,"control_key_tx_count",controlKeyTxCount);num(s,"control_confirmation_reports",controlAcks);num(s,"control_neutral_tail_replies",controlTailReplies);num(s,"fan_phase",fanPhase);
   s+=",\"fan_supply_initial_state\":";if(fanSupplyOrigin<0)s+="null";else s+=int(fanSupplyOrigin);
   s+=",\"fan_supply_state\":";if(fanSupplyState<0)s+="null";else s+=int(fanSupplyState);
-  num(s,"current_gear",currentGear);num(s,"observed_gear",observedGear);num(s,"gear_replies_since_change",gearReplyCount);num(s,"neutral_replies_since_main",repliesSinceMain);
+  num(s,"current_gear",currentGear);num(s,"observed_gear",observedGear);num(s,"shared_gear",sharedGear);num(s,"gear_replies_since_change",gearReplyCount);num(s,"neutral_replies_since_main",repliesSinceMain);
   num(s,"mqtt_enabled",MQTT_ENABLED);num(s,"mqtt_config_ok",mqttConfigOK);num(s,"mqtt_connected",mqttUp);num(s,"mqtt_subscribed",mqttSubscribed);num(s,"mqtt_discovery_complete",discoveryComplete);num(s,"mqtt_discovery_failed",discoveryFailed);num(s,"mqtt_discovery_index",discoveryIndex);num(s,"mqtt_discovery_errors",discoveryErrors);num(s,"mqtt_connect_attempts",mqttAttempts);num(s,"mqtt_connects",mqttConnects);num(s,"mqtt_disconnects",mqttDisconnects);num(s,"mqtt_last_disconnect_reason",lastDisconnect);num(s,"mqtt_publish_calls",mqttPublishCalls);num(s,"mqtt_publish_acks",mqttPublishAcks);num(s,"mqtt_publish_rejected",mqttRejected);num(s,"mqtt_timeouts",mqttTimeouts);num(s,"mqtt_inflight_id",flight);num(s,"mqtt_commands",commandMessages);num(s,"mqtt_command_rejected",commandRejected);num(s,"mqtt_retained_rejected",retainedRejected);num(s,"mqtt_duplicate_rejected",duplicateRejected);num(s,"mqtt_command_mailbox_drops",commandMailboxDrops);num(s,"mqtt_service_calls",mqttCalls);num(s,"max_mqtt_service_us",maxMqttUs);num(s,"mqtt_service_with_rx",mqttWithRx);
   num(s,"valid_crc_frames",frames);num(s,"reports_for_pr",reports);num(s,"main_reports_for_pr",mains);num(s,"nonmain_reports_for_pr",others);num(s,"sent",sent);num(s,"sent_main",sentMain);num(s,"sent_nonmain",sent-sentMain);num(s,"main_view_losses",losses);
-  num(s,"decoded_reports_01",decodedReports01);num(s,"decoded_reports_02",decodedReports02);num(s,"decoded_other_reports",decodedOtherReports);s+=",\"last_other_report_body\":\"";appendHex(s,lastOtherBody,lastOtherBodyLen);s+="\"";
+  num(s,"decoded_reports_01",decodedReports01);num(s,"decoded_reports_02",decodedReports02);num(s,"decoded_reports_03",decodedReports03);num(s,"decoded_reports_04",decodedReports04);num(s,"decoded_other_reports",decodedOtherReports);s+=",\"last_other_report_body\":\"";appendHex(s,lastOtherBody,lastOtherBodyLen);s+="\"";
   num(s,"skipped_uncertain_rx",skipUncertain);num(s,"skipped_frame_time",skipFrame);num(s,"skipped_pending_rx",skipPending);num(s,"skipped_stale",skipStale);num(s,"partial_timeouts",partials);num(s,"partial_before_first_main",partialBefore);num(s,"partial_after_first_main",partialAfter);num(s,"parser_overflows",overflows);num(s,"parser_overflows_during_test",overflowTest);
   num(s,"rx_capture_stored",rxStored);num(s,"rx_capture_frozen",rxFrozen);num(s,"rx_freeze_at_ms",freezeAt);
   num(s,"parser_snapshot_used",snapshotUsed);num(s,"parser_snapshot_header",snapshotHeader);
@@ -477,10 +500,10 @@ bool centralFresh(){
   return haveReport&&uint32_t(millis()-armedAt-lastReportMs)<=400;
 }
 void buildStatePayload(){
-  uint32_t now=millis();bool gearFresh=ready&&observedGear&&lastGearAt&&uint32_t(now-lastGearAt)<=400;
-  bool fanFresh=fanSupplyState>=0&&fanSupplyObservedAt&&uint32_t(now-fanSupplyObservedAt)<=1000;
-  const char* gearText=gearFresh?(observedGear==1?"1":observedGear==2?"2":observedGear==3?"3":"4"):"null";
-  const char* fanText=fanFresh?(fanSupplyState?"\"ON\"":"\"OFF\""):"null";
+  uint32_t now=millis();
+  bool gearKnown=sharedGear>=1&&sharedGear<=4,fanKnown=fanSupplyState==0||fanSupplyState==1;
+  const char* gearText=gearKnown?(sharedGear==1?"1":sharedGear==2?"2":sharedGear==3?"3":"4"):"null";
+  const char* fanText=fanKnown?(fanSupplyState?"\"ON\"":"\"OFF\""):"null";
   const char* id=activeRequestId[0]?activeRequestId:resultRequestId;
   int target=controlKind==CONTROL_GEAR?targetGear:-1;
   const char* fanTargetText=controlKind==CONTROL_FAN?(fanTarget?"\"ON\"":"\"OFF\""):"null";

@@ -210,8 +210,12 @@ local network; do not expose the device or its update endpoint to the Internet.
 
 - This firmware is intended for a private, trusted local network.
 - Never operate two manipulators with the same PR address.
-- Fan-state monitoring uses fresh reports for this controller's configured
-  address; other addresses are not used for its published state.
+- Gear and supply-fan state are read from valid shared reports for PR1–PR4.
+  MQTT keeps the last-known values if fresh reports stop; `central_connected`
+  reflects reports for this controller's configured PR address.
+- Commands and their confirmations use only fresh reports for this controller's
+  configured PR. Commands are rejected unless that PR is on a recognized main
+  screen.
 - If an expected report is not recognized, the firmware reports unknown state
   and blocks commands that require fresh confirmation.
 - Verify wiring, address assignment, and device behavior before enabling
